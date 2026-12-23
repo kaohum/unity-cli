@@ -26,6 +26,18 @@ pub fn resolve_endpoint(
         });
     }
 
+    // ② 按 Unity 工程路径派生端口（与 UnityCliBridge.CalculatePortFromProjectPath 同算法），
+    //    且必须优先于 instances 注册表：注册表跨工程共享，active 实例可能指向已退出的编辑器
+    //    甚至别的工程（2026-12-23 实测死地址劫持），工程内调用不得被注册表劫持。
+    //    host 用 127.0.0.1（bridge 默认 bind），与 bridge 对齐，避免 localhost→IPv6 的解析坑。
+    if let Some(project) = detect_unity_project_root() {
+        return Ok(ResolvedEndpoint {
+            host: host.or(env_host).unwrap_or_else(|| "127.0.0.1".to_string()),
+            port: port_from_project_path(&project),
+        });
+    }
+
+    // ③ 工程外兜底：instances set-active 的选择，仅在无法从所在工程推导时生效。
     if host.is_none() && env_host.is_none() {
         if let Some((active_host, active_port)) = instances::active_endpoint()? {
             return Ok(ResolvedEndpoint {
@@ -33,16 +45,6 @@ pub fn resolve_endpoint(
                 port: active_port,
             });
         }
-    }
-
-    // ②' 按 Unity 工程路径派生端口（与 UnityCliBridge.CalculatePortFromProjectPath 同算法）
-    //    让 unity-cli 自给自足：无需 env / 启动器，按所在工程算出与 bridge 同一个端口。
-    //    host 用 127.0.0.1（bridge 默认 bind），与 bridge 对齐，避免 localhost→IPv6 的解析坑。
-    if let Some(project) = detect_unity_project_root() {
-        return Ok(ResolvedEndpoint {
-            host: host.or(env_host).unwrap_or_else(|| "127.0.0.1".to_string()),
-            port: port_from_project_path(&project),
-        });
     }
 
     Ok(ResolvedEndpoint {
@@ -91,7 +93,10 @@ mod tests {
     #[test]
     fn port_matches_bridge_algorithm() {
         // D:\work\slg\client\game → 6420（对齐 UnityCliBridge.CalculatePortFromProjectPath 的实测值）
-        assert_eq!(port_from_project_path(Path::new(r"D:\work\slg\client\game")), 6420);
+        assert_eq!(
+            port_from_project_path(Path::new(r"D:\work\slg\client\game")),
+            6420
+        );
     }
 
     #[test]
